@@ -112,6 +112,15 @@ a { color: var(--accent); }
 .toc { display: flex; flex-wrap: wrap; gap: 4px; max-width: 880px; }
 .toc a { font-size: 13px; text-decoration: none; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 1px 8px; min-width: 28px; text-align: center; }
 .toc a:hover { color: var(--accent); border-color: var(--accent); }
+.tagbar { display: flex; flex-wrap: wrap; gap: 4px; max-width: 880px; }
+.tagbar button, .md .tag { font-size: 12px; line-height: 18px; border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px;
+  background: var(--surface); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.tagbar button:hover, .md .tag:hover { color: var(--accent); border-color: var(--accent); }
+.tagbar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.tagbar button .n { opacity: .7; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.tagbar .reset { background: transparent; }
+.md .tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: 1px; }
+.md .tag { font-size: 11px; line-height: 16px; padding: 0 7px; }
 
 .md { max-width: 880px; padding: 20px 20px 80px; overflow-wrap: anywhere; }
 .md h1 { font-size: 28px; color: var(--text-strong); margin: 0 0 12px; line-height: 1.25; }
@@ -179,6 +188,8 @@ a { color: var(--accent); }
   .view-tools { padding: 10px 16px; }
   .toc { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
   .toc a { flex: none; }
+  .tagbar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+  .tagbar button { flex: none; }
   .banner { margin: 10px 16px 0; }
   .btn .lbl { display: none; }
   .btn { padding: 0 10px; }
@@ -265,6 +276,7 @@ a { color: var(--accent); }
               <input class="input" id="findInput" placeholder="Поиск по документу…" spellcheck="false">
               <span class="find-count" id="findCount"></span>
             </div>
+            <nav class="tagbar" id="tagbar" aria-label="Фильтр по темам" hidden></nav>
             <nav class="toc" id="toc"></nav>
           </div>
           <article class="md" id="rendered"></article>
@@ -404,7 +416,66 @@ a { color: var(--accent); }
       h.id = slug;
     });
     target.querySelectorAll('a[href^="http"]').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+    decorateTags(target);
   }
+
+  /* ---------- topic tags: "#Тег" at the end of a list item ---------- */
+  const TAG_TAIL = /(?:\s+#[\p{L}\p{N}_-]+)+\s*$/u;
+  function decorateTags(root) {
+    root.querySelectorAll('li').forEach((li) => {
+      let node = li.lastChild;
+      while (node && node.nodeType === 3 && !node.nodeValue.trim()) node = node.previousSibling;
+      if (!node || node.nodeType !== 3) return;
+      const m = node.nodeValue.match(TAG_TAIL);
+      if (!m) return;
+      const tags = m[0].trim().split(/\s+/).map((t) => t.slice(1));
+      node.nodeValue = node.nodeValue.slice(0, m.index);
+      const wrap = document.createElement('span'); wrap.className = 'tags';
+      tags.forEach((t) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'tag'; b.textContent = t;
+        b.title = 'Показать только «' + t + '»';
+        b.dataset.tag = t;
+        wrap.append(b);
+      });
+      li.append(wrap);
+      li.dataset.tags = '|' + tags.join('|') + '|';
+    });
+  }
+  const activeTags = new Set();
+  function buildTagBar() {
+    const bar = $('tagbar'); bar.innerHTML = '';
+    activeTags.clear();
+    const counts = new Map();
+    $('rendered').querySelectorAll('li[data-tags]').forEach((li) => {
+      li.dataset.tags.split('|').filter(Boolean).forEach((t) => counts.set(t, (counts.get(t) || 0) + 1));
+    });
+    if (!counts.size) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'reset'; reset.textContent = 'Все темы';
+    reset.setAttribute('aria-pressed', 'true');
+    reset.onclick = () => { activeTags.clear(); syncTagBar(); applyFind(); };
+    bar.append(reset);
+    [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru')).forEach(([t, n]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.tag = t;
+      b.append(t); const s = document.createElement('span'); s.className = 'n'; s.textContent = n; b.append(s);
+      b.setAttribute('aria-pressed', 'false');
+      b.onclick = () => toggleTag(t);
+      bar.append(b);
+    });
+  }
+  function syncTagBar() {
+    $('tagbar').querySelectorAll('button').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.tag ? activeTags.has(b.dataset.tag) : activeTags.size === 0));
+    });
+    const on = $('tagbar').querySelector('button[data-tag][aria-pressed="true"]');
+    if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  function toggleTag(t, only) {
+    if (only) { activeTags.clear(); activeTags.add(t); }
+    else if (activeTags.has(t)) activeTags.delete(t); else activeTags.add(t);
+    syncTagBar(); applyFind();
+  }
+  const tagOk = (el) => !activeTags.size || [...activeTags].some((t) => (el.dataset.tags || '').includes('|' + t + '|'));
   function buildToc() {
     const toc = $('toc'); toc.innerHTML = '';
     let heads = [...$('rendered').querySelectorAll('h2')];
@@ -425,11 +496,12 @@ a { color: var(--accent); }
     const items = root.querySelectorAll('li, p, tr, blockquote, pre');
     root.querySelectorAll('.is-hidden').forEach((el) => el.classList.remove('is-hidden'));
     if (CSS.highlights) CSS.highlights.delete('find');
-    if (!q) { $('findCount').textContent = ''; return; }
+    const tagging = activeTags.size > 0;
+    if (!q && !tagging) { $('findCount').textContent = ''; return; }
     let count = 0;
     items.forEach((el) => {
       if (el.closest('li') && el.closest('li') !== el) return; // nested inside li — handled by parent
-      const hit = el.textContent.toLowerCase().includes(q);
+      const hit = (!q || el.textContent.toLowerCase().includes(q)) && (!tagging || (el.matches('li') && tagOk(el)));
       if (!hit) el.classList.add('is-hidden'); else count++;
     });
     // hide headings whose section has no visible content
@@ -438,7 +510,7 @@ a { color: var(--accent); }
     const flush = () => { if (heading) heading.classList.toggle('is-hidden', !any); };
     blocks.forEach((el) => {
       if (/^H[1-4]$/.test(el.tagName)) {
-        flush(); heading = el; any = el.textContent.toLowerCase().includes(q);
+        flush(); heading = el; any = !!q && !tagging && el.textContent.toLowerCase().includes(q);
         if (el.tagName === 'H1') { heading = null; }
         return;
       }
@@ -452,7 +524,7 @@ a { color: var(--accent); }
     });
     flush();
     $('findCount').textContent = count ? 'Найдено: ' + count : 'Ничего не найдено';
-    if (CSS.highlights && window.Highlight) {
+    if (q && CSS.highlights && window.Highlight) {
       const ranges = [];
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       let n;
@@ -598,6 +670,7 @@ a { color: var(--accent); }
     if (/\.(md|markdown)$/i.test(path) || !/\.[^/]+$/.test(path)) renderMarkdown(text, $('rendered'));
     else { const pre = document.createElement('pre'); pre.textContent = text; $('rendered').innerHTML = ''; $('rendered').append(pre); }
     buildToc();
+    buildTagBar();
     $('editBtn').disabled = !isText(path);
   }
   async function loadMeta(path) {
@@ -787,6 +860,10 @@ a { color: var(--accent); }
   });
   let findTimer;
   $('findInput').addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(applyFind, 120); });
+  $('rendered').addEventListener('click', (e) => {
+    const t = e.target.closest('.tag');
+    if (t) { toggleTag(t.dataset.tag, true); $('viewer').scrollTo({ top: 0, behavior: 'smooth' }); }
+  });
   $('menuBtn').onclick = openSidebar;
   $('scrim').onclick = closeSidebar;
   document.querySelectorAll('.edit-tabs button').forEach((b) => b.addEventListener('click', () => {
