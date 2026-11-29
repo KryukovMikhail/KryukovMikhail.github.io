@@ -108,6 +108,9 @@ a { color: var(--accent); }
 .view-tools { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--border); padding: 10px 20px; display: flex; flex-direction: column; gap: 8px; }
 .find-row { display: flex; gap: 8px; align-items: center; max-width: 880px; }
 .find-row .input { max-width: 380px; }
+.tag-filter-row { display: flex; align-items: center; gap: 8px; max-width: 880px; font-size: 13px; color: var(--muted); }
+.tag-filter-row .input { width: auto; min-width: 180px; max-width: 260px; cursor: pointer; }
+.tag-filter-row[hidden] { display: none; }
 .find-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .toc { display: flex; flex-wrap: wrap; gap: 4px; max-width: 880px; }
 .toc a { font-size: 13px; text-decoration: none; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 1px 8px; min-width: 28px; text-align: center; }
@@ -265,6 +268,12 @@ a { color: var(--accent); }
               <input class="input" id="findInput" placeholder="Поиск по документу…" spellcheck="false">
               <span class="find-count" id="findCount"></span>
             </div>
+            <div class="tag-filter-row" id="tagFilterRow" hidden>
+              <label for="tagFilter">Метка:</label>
+              <select class="input" id="tagFilter" aria-label="Фильтр по метке">
+                <option value="">Все темы</option>
+              </select>
+            </div>
             <nav class="toc" id="toc"></nav>
           </div>
           <article class="md" id="rendered"></article>
@@ -418,19 +427,50 @@ a { color: var(--accent); }
     });
   }
 
+  function buildTagFilter() {
+    const row = $('tagFilterRow');
+    const select = $('tagFilter');
+    const previous = select.value;
+    const tags = new Set();
+    $('rendered').querySelectorAll('li').forEach((item) => {
+      for (const match of item.textContent.matchAll(/(?:^|\s)#([\p{L}\p{N}][\p{L}\p{N}-]*)/gu)) tags.add(match[1]);
+    });
+    select.replaceChildren();
+    const all = document.createElement('option');
+    all.value = '';
+    all.textContent = 'Все темы';
+    select.append(all);
+    [...tags].sort((a, b) => a.localeCompare(b, 'ru')).forEach((tag) => {
+      const option = document.createElement('option');
+      option.value = tag;
+      option.textContent = '#' + tag;
+      select.append(option);
+    });
+    select.value = tags.has(previous) ? previous : '';
+    row.hidden = tags.size === 0;
+    applyFind();
+  }
+
   /* ---------- find in document ---------- */
   function applyFind() {
     const q = $('findInput').value.trim().toLowerCase();
+    const tag = $('tagFilter').value;
     const root = $('rendered');
     const items = root.querySelectorAll('li, p, tr, blockquote, pre');
     root.querySelectorAll('.is-hidden').forEach((el) => el.classList.remove('is-hidden'));
     if (CSS.highlights) CSS.highlights.delete('find');
-    if (!q) { $('findCount').textContent = ''; return; }
+    if (!q && !tag) { $('findCount').textContent = ''; return; }
     let count = 0;
     items.forEach((el) => {
       if (el.closest('li') && el.closest('li') !== el) return; // nested inside li — handled by parent
-      const hit = el.textContent.toLowerCase().includes(q);
-      if (!hit) el.classList.add('is-hidden'); else count++;
+      const textHit = !q || el.textContent.toLowerCase().includes(q);
+      const itemTags = el.matches('li')
+        ? [...el.textContent.matchAll(/(?:^|\s)#([\p{L}\p{N}][\p{L}\p{N}-]*)/gu)].map((match) => match[1])
+        : [];
+      const tagHit = !tag || !el.matches('li') || itemTags.includes(tag);
+      const hit = textHit && tagHit;
+      if (!hit) el.classList.add('is-hidden');
+      else if (!tag || el.matches('li')) count++;
     });
     // hide headings whose section has no visible content
     const blocks = [...root.children];
@@ -438,7 +478,7 @@ a { color: var(--accent); }
     const flush = () => { if (heading) heading.classList.toggle('is-hidden', !any); };
     blocks.forEach((el) => {
       if (/^H[1-4]$/.test(el.tagName)) {
-        flush(); heading = el; any = el.textContent.toLowerCase().includes(q);
+        flush(); heading = el; any = !!q && el.textContent.toLowerCase().includes(q);
         if (el.tagName === 'H1') { heading = null; }
         return;
       }
@@ -452,7 +492,7 @@ a { color: var(--accent); }
     });
     flush();
     $('findCount').textContent = count ? 'Найдено: ' + count : 'Ничего не найдено';
-    if (CSS.highlights && window.Highlight) {
+    if (q && CSS.highlights && window.Highlight) {
       const ranges = [];
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       let n;
@@ -565,7 +605,7 @@ a { color: var(--accent); }
     $('docTitle').textContent = displayName(path);
     $('docMeta').textContent = path;
     $('rendered').innerHTML = '<div class="loading">Загружаю…</div>';
-    $('toc').innerHTML = ''; $('findInput').value = ''; $('findCount').textContent = '';
+    $('toc').innerHTML = ''; $('findInput').value = ''; $('tagFilter').value = ''; $('tagFilterRow').hidden = true; $('findCount').textContent = '';
     $('bannerSlot').innerHTML = '';
     setStatus('');
     $('ghLink').href = `https://github.com/${OWNER}/${REPO}/blob/${state.branch}/${encPath(path)}`;
@@ -598,6 +638,7 @@ a { color: var(--accent); }
     if (/\.(md|markdown)$/i.test(path) || !/\.[^/]+$/.test(path)) renderMarkdown(text, $('rendered'));
     else { const pre = document.createElement('pre'); pre.textContent = text; $('rendered').innerHTML = ''; $('rendered').append(pre); }
     buildToc();
+    buildTagFilter();
     $('editBtn').disabled = !isText(path);
   }
   async function loadMeta(path) {
@@ -787,6 +828,7 @@ a { color: var(--accent); }
   });
   let findTimer;
   $('findInput').addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(applyFind, 120); });
+  $('tagFilter').addEventListener('change', applyFind);
   $('menuBtn').onclick = openSidebar;
   $('scrim').onclick = closeSidebar;
   document.querySelectorAll('.edit-tabs button').forEach((b) => b.addEventListener('click', () => {
