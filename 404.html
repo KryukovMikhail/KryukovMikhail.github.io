@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex">
+  <title>Документ — Документы</title>
+</head>
+<body>
+  <p>Открываем документ…</p>
+  <script>
+    (() => {
+      const base = '/documents/';
+      const pathname = location.pathname;
+      if (!pathname.startsWith(base)) return;
+
+      let relative = pathname.slice(base.length);
+      try { relative = decodeURIComponent(relative); } catch {}
+      const route = relative
+        ? '#/' + relative.split('/').map(encodeURIComponent).join('/')
+        : '';
+
+      location.replace(base + route);
+    })();
+  </script>
+</body>
+</html>
